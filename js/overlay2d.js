@@ -1,25 +1,12 @@
 // 2D overlay renderer: skeleton, arms, tracers, reticles, effects,
 // full-body skeleton, object detections and face mesh.
 import { HAND_BONES, LANDMARK_FINGER, TIPS, FINGER_NAMES, PALM_TRIS, POSE_BONES, FACE_RINGS, tipsFor, convexHull, clamp, jointAngle } from './geometry.js';
+import { rgba, toHex, mixHex, depthColor } from './color.js';
+import { ArmRenderer } from './arm2d.js';
 
 const MONO = '"Geist Mono", ui-monospace, monospace';
 const FINGER_COLORS = ['#f5b84b', '#9fc9a6', '#8fb3ff', '#c6f36b', '#ff5d73'];
 
-function hexToRgb(hex) {
-  const h = hex.replace('#', '');
-  const n = parseInt(h.length === 3 ? h.split('').map((c) => c + c).join('') : h, 16);
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-}
-const rgba = (hex, a) => { const [r, g, b] = hexToRgb(hex); return `rgba(${r},${g},${b},${a})`; };
-const DEPTH_STOPS = [[0, [90, 140, 255]], [0.35, [94, 234, 212]], [0.65, [245, 184, 75]], [1, [255, 93, 115]]];
-function depthColor(t) {
-  t = clamp(t, 0, 1);
-  for (let i = 1; i < DEPTH_STOPS.length; i++) {
-    const [p1, c1] = DEPTH_STOPS[i]; const [p0, c0] = DEPTH_STOPS[i - 1];
-    if (t <= p1) { const k = (t - p0) / (p1 - p0); return `rgb(${c0.map((c, j) => Math.round(c + (c1[j] - c) * k)).join(',')})`; }
-  }
-  return 'rgb(255,93,115)';
-}
 
 export class Overlay2D {
   constructor(canvas) {
@@ -28,6 +15,8 @@ export class Overlay2D {
     this.trails = new Map(); // key handId:tip -> [{x,y,t}]
     this.ripples = [];
     this.w = 1; this.h = 1; this.dpr = 1;
+    this.freeze = false; // true while replaying captured motion: temporal layers hold still
+    this.arms = new ArmRenderer(this);
   }
 
   resize(w, h, dpr) {
@@ -58,7 +47,7 @@ export class Overlay2D {
     ctx.globalAlpha = S.opacity;
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';
 
-    for (const arm of scene.arms) this.drawArm(S, arm, scene);
+    for (const arm of scene.arms) this.arms.draw(S, arm, scene, t);
     if (S.armTracking && S.shoulders && scene.shoulders) this.drawShoulders(S, scene);
 
     for (const hand of scene.hands) {
@@ -193,6 +182,7 @@ export class Overlay2D {
   prune(scene) {
     const live = new Set(scene.hands.map((h) => h.id));
     for (const k of this.trails.keys()) if (!k.startsWith('body:') && !live.has(+k.split(':')[0])) this.trails.delete(k);
+    this.arms.prune(scene, scene.t);
   }
 
   // ---------------- skeleton ----------------
@@ -601,63 +591,32 @@ export class Overlay2D {
   }
 
   // ---------------- arms ----------------
-  drawArm(S, arm, scene) {
-    const { ctx } = this;
-    const { shoulder: s, elbow: e, wrist: w } = arm;
-    const col = arm.side === 'L' ? S.accent : S.secondary;
-    const W = S.armWidth;
-    const segs = s ? [[s, e, 1.4, 1.0], [e, w, 1.05, 0.75]] : [[e, w, 1.05, 0.75]];
-    if (arm.estimated) ctx.globalAlpha = S.opacity * 0.75;
-    if (S.armStyle === 'bone') {
-      const base = ctx.globalAlpha;
-      ctx.globalAlpha = base * 0.9;
-      for (const [a, b, w1, w2] of segs) this.taper(a, b, W * w1, W * w2, rgba(col, 0.26));
-      ctx.globalAlpha = base;
-      if (s) this.seg(s, e, Math.max(2, W * 0.35), col);
-      // radius + ulna twin bones in the forearm
-      const dx = w.x - e.x, dy = w.y - e.y, L = Math.hypot(dx, dy) || 1;
-      const nx = -dy / L * W * 0.28, ny = dx / L * W * 0.28;
-      this.seg({ x: e.x + nx * 0.5, y: e.y + ny * 0.5 }, { x: w.x + nx, y: w.y + ny }, Math.max(1.5, W * 0.2), col);
-      this.seg({ x: e.x - nx * 0.5, y: e.y - ny * 0.5 }, { x: w.x - nx, y: w.y - ny }, Math.max(1.5, W * 0.2), col);
-    } else if (S.armStyle === 'rail') {
-      for (const [a, b] of segs) {
-        const dx = b.x - a.x, dy = b.y - a.y, L = Math.hypot(dx, dy) || 1;
-        const nx = -dy / L * W * 0.6, ny = dx / L * W * 0.6;
-        this.seg({ x: a.x + nx, y: a.y + ny }, { x: b.x + nx, y: b.y + ny }, 1.5, col);
-        this.seg({ x: a.x - nx, y: a.y - ny }, { x: b.x - nx, y: b.y - ny }, 1.5, col);
-      }
-    } else {
-      for (const [a, b] of segs) this.seg(a, b, Math.max(1.5, W * 0.4), col);
-    }
-    for (const p of s ? [s, e] : [e]) this.shape('ring', p.x, p.y, Math.max(4, W * 0.55), col);
-    if (arm.estimated) {
-      ctx.font = `600 9.5px ${MONO}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillStyle = rgba(col, 0.9); ctx.fillText('EST', e.x, e.y - Math.max(4, W * 0.55) - 9);
-    }
-    ctx.globalAlpha = S.opacity;
-    if (S.elbowAngle && s && arm.angle != null) {
-      const ang = arm.angle;
-      const a1 = Math.atan2(s.y - e.y, s.x - e.x), a2 = Math.atan2(w.y - e.y, w.x - e.x);
-      let d = a2 - a1; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI;
-      const R = 26;
-      ctx.strokeStyle = rgba(col, 0.8); ctx.lineWidth = 1.2;
-      ctx.beginPath(); ctx.arc(e.x, e.y, R, a1, a1 + d, d < 0); ctx.stroke();
-      const mid = a1 + d / 2;
-      const lx = e.x + Math.cos(mid) * (R + 22), ly = e.y + Math.sin(mid) * (R + 22);
-      ctx.font = `600 11px ${MONO}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      const label = `${Math.round(ang)}°`;
-      const tw = ctx.measureText(label).width + 10;
-      this.rrect(lx - tw / 2, ly - 8, tw, 16, 8); ctx.fillStyle = 'rgba(6,9,10,0.8)'; ctx.fill();
-      ctx.fillStyle = col; ctx.fillText(label, lx, ly);
-    }
-  }
-
+  // Arm styles live in arm2d.js; the shoulder girdle is drawn here.
   drawShoulders(S, scene) {
+    const { ctx } = this;
     const [l, r] = scene.shoulders;
-    this.ctx.setLineDash([5, 5]);
-    this.seg(l, r, 1.5, rgba(S.accent, 0.7));
-    this.ctx.setLineDash([]);
     const m = { x: (l.x + r.x) / 2, y: (l.y + r.y) / 2 };
+    const span = Math.hypot(r.x - l.x, r.y - l.y) || 1;
+    const sag = span * 0.1;
+    // clavicles: each shoulder sweeps in to the sternal notch
+    for (const p of [l, r]) {
+      const dx = m.x - p.x, dy = m.y - p.y, L = Math.hypot(dx, dy) || 1;
+      const c = { x: (p.x + m.x) / 2, y: (p.y + m.y) / 2 - sag };
+      ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.quadraticCurveTo(c.x, c.y, m.x, m.y);
+      ctx.strokeStyle = rgba(S.accent, 0.8); ctx.lineWidth = 1.5; ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.quadraticCurveTo(c.x, c.y, m.x, m.y);
+      ctx.strokeStyle = rgba(S.accent, 0.12); ctx.lineWidth = 6; ctx.stroke();
+      this.shape('ring', p.x, p.y, Math.max(3, span * 0.03), S.accent);
+      // scapular spine hint
+      ctx.setLineDash([3, 4]);
+      ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x + (dx / L) * span * 0.22, p.y + (dy / L) * span * 0.22 + sag * 1.4);
+      ctx.strokeStyle = rgba(S.accent, 0.45); ctx.lineWidth = 1; ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    // sternum + spine datum
+    ctx.setLineDash([5, 5]);
+    this.seg({ x: m.x, y: m.y }, { x: m.x, y: m.y + span * 0.55 }, 1, rgba(S.accent, 0.5));
+    ctx.setLineDash([]);
     this.shape('diamond', m.x, m.y, 4, S.accent);
   }
 
@@ -1178,26 +1137,4 @@ export class Overlay2D {
     }
   }
 
-}
-
-// Convert hsl()/rgb()/hex to hex for rgba helper
-const _c = document.createElement('canvas').getContext('2d');
-const _cache = new Map();
-function toHex(col) {
-  if (col[0] === '#') return col;
-  let v = _cache.get(col);
-  if (v) return v;
-  _c.fillStyle = col; v = _c.fillStyle;
-  if (v[0] !== '#') { const m = v.match(/\d+/g); v = '#' + m.slice(0, 3).map((n) => (+n).toString(16).padStart(2, '0')).join(''); }
-  if (_cache.size > 2000) _cache.clear();
-  _cache.set(col, v);
-  return v;
-}
-
-// linear interpolation between two hex colours, t in [0, 1]
-function mixHex(a, b, t) {
-  const pa = hexToRgb(toHex(a)), pb = hexToRgb(toHex(b));
-  const mix = (x, y) => Math.round(x + (y - x) * clamp(t, 0, 1));
-  return '#' + [mix(pa[0], pb[0]), mix(pa[1], pb[1]), mix(pa[2], pb[2])]
-    .map((n) => n.toString(16).padStart(2, '0')).join('');
 }

@@ -24,6 +24,14 @@ What Kinesis tracks is switchable at any time (Tracking › What to track, or ke
 - 2D skeleton styles: solid, neon, dashed, double, tapered, pulse; joint shapes; colour modes (accent, per-finger, depth, per-hand, left/right, velocity, confidence)
 - Tracers (line / comet / dots), tip crosshairs, bounding frames, palm HUD, velocity vectors
 
+### Arms
+- Pose-model arm tracking (shoulder, elbow, forearm) joined to the hand, with forearm estimation when the shoulder is out of frame
+- Eleven 2D arm styles: anatomical (humerus, radius, ulna, muscle bellies, vessels and nerves), exoskeleton, tactical rails, CAD blueprint, energy conduit, lattice truss, neural pathway, carbon sleeve, plus the classic bone, twin-rail and line styles
+- Composable layers: soft-tissue volume, muscle bellies, vessels and nerves, centimetre scale, segment callouts, wrist device, motion afterimage, velocity vectors
+- Readouts: elbow angle, session range-of-motion gauge, wrist roll gauge, shoulder girdle (clavicles, sternum and scapular hints)
+- Colour by side, single accent, tracked/estimated state or depth; ring, hex-bolt, crosshair or disc joint markers; luminance glow; thickness that follows the apparent size of the hand
+- 3D arm on the hand rig with its own model (match the hand, sleeve, anatomical, exoskeleton, energy conduit), girth control and wrist device
+
 ### Tactical layer
 - Boresight reticle in three styles (mil-dot, cross, ring) with adjustable size
 - Bearing tape, rangefinder, target designator with lock-on and AZ/EL readout
@@ -44,6 +52,13 @@ What Kinesis tracks is switchable at any time (Tracking › What to track, or ke
 ### Gesture commands
 - Pinch-and-hold (1 s) captures a still
 - Thumbs-up-and-hold (1 s) toggles recording
+
+### WebGL effects
+A dedicated WebGL tab of GPU-rendered effects. They work in every tracking mode, can be combined, and are included in stills and recordings.
+- Feed shaders: thermal imaging, contour vision (Sobel edges), low-light amplification, lens simulation (barrel distortion, chromatic fringing, vignette), subject focus (depth of field around the tracked subject), contact light (the primary contact becomes a light source), touch ripples, signal glitch that follows the motion of the subject
+- GPU particle field with four behaviours (drift with contacts, gather, repel, orbit)
+- Relief scan: the feed re-rendered as a 3D height-field point cloud that tilts with the primary contact
+- Global effect strength and WebGL resolution controls
 
 ### 3D and face
 - 3D hand rig (three.js) in 20 materials: mannequin, skin (procedural tone with pores and translucent fingernails), hologram, robot, x-ray, glass, wireframe, neon, ghost, chrome, gold, carbon fibre, obsidian, titanium, graphite, aerogel, jade, plasma, void, wood — with optional 3D forearm

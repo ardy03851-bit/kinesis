@@ -19,6 +19,7 @@ export class SettingsUI {
   constructor({ panel, state, onChange, onAction }) {
     this.panel = panel; this.state = state; this.onChange = onChange; this.onAction = onAction;
     this.tab = 'tracking';
+    this.notices = {};
     this.rail = panel.querySelector('.rail');
     this.body = panel.querySelector('.panel-body');
     this.search = panel.querySelector('#settings-search');
@@ -69,6 +70,7 @@ export class SettingsUI {
       let tab = tabs.find((t) => t.id === this.tab);
       if (!tab) { tab = tabs[0]; this.tab = tab.id; }
       html = `<header class="tab-head"><div class="tab-ico">${icon(tab.icon)}</div><div><h2>${tab.label}</h2><p>${tabBlurb[tab.id] || ''}</p></div></header>`;
+      if (this.notices[tab.id]) html += `<div class="hint warn">${icon('triangle-alert')}<span>${esc(this.notices[tab.id])}</span></div>`;
       for (const s of tab.sections) {
         if (!this.modeOK(s)) continue;
         if (s.type === 'system') html += this.systemHTML();
@@ -90,9 +92,12 @@ export class SettingsUI {
   controlHTML(c) {
     const v = this.state[c.key];
     const desc = c.desc ? `<p class="desc">${esc(c.desc)}</p>` : '';
-    const attrs = `data-key="${c.key}" ${c.showIf ? `data-show-if="${c.showIf}"` : ''}`;
+    const cond = Array.isArray(c.showIf) ? JSON.stringify(c.showIf) : c.showIf;
+    const attrs = `data-key="${c.key || ''}" ${cond ? `data-show-if="${esc(cond)}"` : ''}`;
     const badge = c.reinit || c.reinitCamera ? `<span class="badge" title="Reloads the model">${icon('refresh-cw')}</span>` : '';
     switch (c.type) {
+      case 'note':
+        return `<div class="hint">${icon('info')}<span>${esc(c.text)}</span></div>`;
       case 'separator':
         return `<div class="ctl-sep"><i></i><span>${esc(c.label || '')}</span><i></i></div>`;
       case 'toggle':
@@ -228,9 +233,16 @@ export class SettingsUI {
     this.syncVisibility();
   }
 
+  // showIf is a key (truthy), "key=value" (equal) or an array of either (all must hold)
+  showOK(cond) {
+    if (!cond) return true;
+    const list = cond[0] === '[' ? JSON.parse(cond) : [cond];
+    return list.every((c) => { const i = c.indexOf('='); return i < 0 ? !!this.state[c] : String(this.state[c]) === c.slice(i + 1); });
+  }
+
   syncVisibility() {
     this.body.querySelectorAll('[data-show-if]').forEach((el) => {
-      const on = !!this.state[el.dataset.showIf];
+      const on = this.showOK(el.dataset.showIf);
       el.classList.toggle('collapsed', !on);
       el.setAttribute('aria-hidden', String(!on));
       el.querySelectorAll('input,select,button').forEach((i) => (i.tabIndex = on ? 0 : -1));
@@ -239,6 +251,7 @@ export class SettingsUI {
 
   refresh() { this.renderTab(); }
   open(tab) { if (tab) { this.tab = tab; this.renderTab(); } }
+  setNotice(tab, text) { if (text) this.notices[tab] = text; else delete this.notices[tab]; if (this.tab === tab && !this.search.value) this.renderTab(); }
 }
 
 const tabBlurb = {
@@ -249,7 +262,8 @@ const tabBlurb = {
   face: 'Face mesh, iris tracking, expression blendshapes and head attitude.',
   effects: 'Tracers, reticles and interactive effects.',
   model3d: 'A lit 3D hand rig fitted to your hand in real time.',
-  arm: 'Pose-model arm bones joined to the wrist.',
+  arm: 'Pose-model arm tracking with anatomical, mechanical and tactical styles.',
+  webgl: 'GPU shader effects, particle fields and spatial rendering.',
   scene: 'Camera feed treatment and screen overlays.',
   hud: 'Telemetry, tactical instrumentation, gesture commands and interface.',
   data: 'Frame export, landmark stream recording and capture settings.',

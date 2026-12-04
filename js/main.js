@@ -1,5 +1,5 @@
 // Kinesis — app controller.
-import { DEFAULTS, STORAGE_KEY, SCHEMA, VERSION } from './config.js';
+import { DEFAULTS, STORAGE_KEY, SCHEMA, VERSION, FX_KEYS } from './config.js';
 import { hydrateIcons, icon } from './icons.js';
 import { Tracker } from './tracker.js';
 import { HandFilter, OneEuro, GestureStabiliser, analyseHand, mlGestureName, dist3, clamp, jointAngle } from './geometry.js';
@@ -28,8 +28,11 @@ const video = $('#video');
 const stage = $('#stage');
 const c2d = $('#overlay');
 const c3d = $('#gl');
+const cfx = $('#fx');
 const overlay = new Overlay2D(c2d);
 let hand3d = null; // lazy-loaded
+let fx = null, loadingFx = null, fxFailed = false; // GPU effects, lazy-loaded
+const fxOn = () => FX_KEYS.some((k) => S[k]);
 const tracker = new Tracker();
 
 // ---------------- toasts ----------------
@@ -55,6 +58,7 @@ function layout() {
   L.dpr = Math.min(3, (window.devicePixelRatio || 1) * S.renderScale * adaptiveLevel);
   overlay.resize(L.w, L.h, L.dpr);
   hand3d?.resize(L.w, L.h, Math.min(2, L.dpr));
+  fx?.resize(L.w, L.h, Math.min(2, L.dpr) * (+S.fxScale || 1));
   video.style.objectFit = S.videoFit;
 }
 const map = (nx, ny) => {
@@ -87,6 +91,10 @@ function applyVisuals() {
   $('#telemetry').classList.toggle('hidden', !S.telemetry);
   $('#spark').classList.toggle('hidden', !S.fpsGraph);
   c3d.classList.toggle('hidden', !S.hand3d);
+  const fxActive = fxOn();
+  cfx.classList.toggle('hidden', !fxActive);
+  cfx.style.filter = videoFilterCSS() || 'none';
+  if (fxActive) ensureFx();
   const handsOnly = S.trackingMode === 'hands';
   $('#btn-3d').classList.toggle('hidden', !handsOnly);
   // orbit view: canvas takes pointer input for camera control
@@ -413,6 +421,7 @@ function loop() {
   if (!motion.review) {
     overlay.render(S, scene);
     if (hand3d) hand3d.render(S, scene);
+    if (fx && fxOn()) fx.render(S, scene, video, L);
   }
 
   if (captureReq) { const r = captureReq; captureReq = null; r(composite()); }
@@ -532,12 +541,19 @@ function composite(cv, cx) {
   if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
   cx.save();
   cx.fillStyle = '#050607'; cx.fillRect(0, 0, W, H);
-  try { cx.filter = videoFilterCSS() || 'none'; } catch {}
-  cx.save();
-  if (S.mirror) { cx.translate(W, 0); cx.scale(-1, 1); }
-  cx.drawImage(video, L.ox * L.dpr, L.oy * L.dpr, L.vw * L.s * L.dpr, L.vh * L.s * L.dpr);
-  cx.restore();
-  cx.filter = 'none';
+  if (fx && fx.ok && fxOn()) { // the GPU pass already contains the video frame
+    try { cx.filter = videoFilterCSS() || 'none'; } catch {}
+    cx.drawImage(cfx, 0, 0, W, H);
+    cx.filter = 'none';
+  }
+  else {
+    try { cx.filter = videoFilterCSS() || 'none'; } catch {}
+    cx.save();
+    if (S.mirror) { cx.translate(W, 0); cx.scale(-1, 1); }
+    cx.drawImage(video, L.ox * L.dpr, L.oy * L.dpr, L.vw * L.s * L.dpr, L.vh * L.s * L.dpr);
+    cx.restore();
+    cx.filter = 'none';
+  }
   if (S.hand3d && hand3d) cx.drawImage(c3d, 0, 0, W, H);
   cx.drawImage(c2d, 0, 0, W, H);
   if (S.shotWatermark) {
@@ -694,6 +710,7 @@ function motionUI(now) {
   const f = b[idx];
   overlay.render(S, f.scene);
   if (hand3d) hand3d.render(S, f.scene);
+  if (fx && fxOn()) fx.render(S, f.scene, video, L);
   if (!motion.scrubbing) tlRange.value = String(Math.round(motion.pos * 1000));
   tlTime.textContent = `-${((now - f.t) / 1000).toFixed(1)}s`;
 }
@@ -787,6 +804,22 @@ async function ensure3D() {
   return loading3d;
 }
 
+// ---------------- WebGL effects lazy load ----------------
+function ensureFx() {
+  if (fx || loadingFx) return loadingFx;
+  loadingFx = import('./fx.js').then(({ FxRenderer }) => {
+    fx = new FxRenderer(cfx);
+    if (!fx.ok) { ui.setNotice('webgl', 'WebGL 2 is not available in this browser, so GPU effects are disabled.'); return; }
+    ui.setNotice('webgl', null);
+    fx.resize(L.w, L.h, Math.min(2, L.dpr) * (+S.fxScale || 1));
+  }).catch((e) => {
+    console.error(e); fxFailed = true;
+    ui.setNotice('webgl', 'The GPU effects renderer could not be started in this browser.');
+    toast('WebGL effects failed to load', 'warn', 'triangle-alert');
+  });
+  return loadingFx;
+}
+
 // ---------------- reinit ----------------
 let reinitTimer = 0, reinitBusy = false;
 function scheduleReinit(kind) {
@@ -828,7 +861,14 @@ const ui = new SettingsUI({
     if (key === 'trackingMode') { setTrackingMode(v); }
     if (VISUAL_KEYS.has(key)) applyVisuals();
     if (key === 'hand3d' && v) ensure3D();
-    if (key === 'renderScale' || key === 'videoFit') layout();
+    if (key === 'renderScale' || key === 'videoFit' || key === 'fxScale') layout();
+    if (FX_KEYS.includes(key)) {
+      applyVisuals();
+      if (v && (fxFailed || (fx && !fx.ok))) {
+        toast('WebGL 2 is unavailable, so this effect cannot run', 'warn', 'triangle-alert');
+        S[key] = false; ui.refresh();
+      }
+    }
     if (key === 'keepAwake') updateWakeLock();
     if (key === 'dataLog') v ? startDataLog() : stopDataLog();
     if (c?.reinit) scheduleReinit('model');
@@ -972,6 +1012,7 @@ async function start(fromFile) {
     logBoot('Video stream online', `${video.videoWidth}\u00d7${video.videoHeight}`);
     await preloadModels();
     if (S.hand3d) { logBoot('Compiling 3D renderer', 'three.js'); await ensure3D(); }
+    if (fxOn()) { logBoot('Starting GPU effects', 'WebGL 2'); await ensureFx(); }
     logBoot('Calibrating overlay', tracker.activeDelegate + ' inference');
     bootDone();
     document.body.classList.add('live');
@@ -1005,4 +1046,4 @@ if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
 hydrateIcons();
 applyVisuals(); syncQuick(); layout();
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('./sw.js').catch(() => {});
-window.__kinesis = { S, L, tracker, get tracks() { return tracks; }, overlay, get hand3d() { return hand3d; }, session, motion };
+window.__kinesis = { S, L, tracker, get tracks() { return tracks; }, overlay, get hand3d() { return hand3d; }, get fx() { return fx; }, session, motion };

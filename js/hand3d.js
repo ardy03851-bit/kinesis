@@ -180,6 +180,10 @@ class Rig {
       wristCap: new THREE.Mesh(owner.geo.sph, owner.mat.body),
     };
     Object.values(this.arm).forEach((m) => { m.frustumCulled = false; this.group.add(m); });
+    // Wrist device: a band with a status light
+    this.cuff = new THREE.Mesh(owner.geo.cuff, owner.mat.cuff);
+    this.cuffLight = new THREE.Mesh(owner.geo.cuff, owner.mat.cuffLight);
+    for (const m of [this.cuff, this.cuffLight]) { m.frustumCulled = false; m.visible = false; this.group.add(m); }
     this.group.visible = false;
   }
 
@@ -192,6 +196,14 @@ class Rig {
     this.jointShells.forEach((m) => (m.material = M.shell));
     this.nails.forEach((m) => (m.material = M.nail));
     this.palm.material = M.palm;
+    this.cuff.material = this.o.mat.cuff; this.cuffLight.material = this.o.mat.cuffLight;
+    this.applyArmMaterials();
+  }
+
+  // The arm either shares the hand's materials or uses its own style.
+  applyArmMaterials() {
+    const own = this.o.armMat, M = own || this.o.mat, G = this.o.geo;
+    const segGeo = own ? (this.o.armBox ? G.box : G.cyl) : this.o.style === 'robot' ? G.box : G.cyl;
     this.arm.upper.material = M.body; this.arm.fore.material = M.body; this.arm.wristCap.material = M.body;
     this.arm.upper.geometry = segGeo; this.arm.fore.geometry = segGeo;
     this.arm.elbow.material = M.joint; this.arm.shoulder.material = M.joint;
@@ -295,16 +307,28 @@ class Rig {
       const el = _v6.set(arm.elbow.x - W / 2, H / 2 - arm.elbow.y, arm.ez * depth);
       const wr = _v7.copy(P[0]);
       const sh = arm.shoulder ? _v8.set(arm.shoulder.x - W / 2, H / 2 - arm.shoulder.y, arm.sz * depth) : null;
-      const rf = palmLen * 0.21 * S.hand3dThickness, ru = palmLen * 0.27 * S.hand3dThickness;
-      const st2 = st === 'neon' || st === 'xray' ? 0.45 : 1;
+      const own = this.o.armMat;
+      const girth = (+S.arm3dGirth || 1) * (own ? this.o.armK : 1);
+      const rf = palmLen * 0.21 * S.hand3dThickness * girth, ru = palmLen * 0.27 * S.hand3dThickness * girth;
+      const st2 = own ? 1 : st === 'neon' || st === 'xray' ? 0.45 : 1;
+      const box = own ? this.o.armBox : st === 'robot';
       A.upper.visible = A.shoulder.visible = !!sh;
-      if (sh) placeSegment(A.upper, sh, el, ru * st2 * (st === 'robot' ? 1.2 : 1), ru * st2);
-      placeSegment(A.fore, el, wr, rf * st2 * (st === 'robot' ? 1.2 : 1), rf * st2);
-      A.elbow.position.copy(el); A.elbow.scale.setScalar(rf * 1.12 * st2); A.elbow.quaternion.identity();
+      if (sh) placeSegment(A.upper, sh, el, ru * st2 * (box ? 1.2 : 1), ru * st2);
+      placeSegment(A.fore, el, wr, rf * st2 * (box ? 1.2 : 1), rf * st2);
+      // bones read better with pronounced joints
+      const jk = own && this.o.armStyle === 'anatomy' ? 1.5 : 1;
+      A.elbow.position.copy(el); A.elbow.scale.setScalar(rf * 1.12 * st2 * jk); A.elbow.quaternion.identity();
       if (sh) A.shoulder.position.copy(sh);
-      A.shoulder.scale.setScalar(ru * 1.15 * st2); A.shoulder.quaternion.identity();
+      A.shoulder.scale.setScalar(ru * 1.15 * st2 * jk); A.shoulder.quaternion.identity();
       A.wristCap.position.copy(wr); A.wristCap.scale.setScalar(rf * st2); A.wristCap.quaternion.identity();
-    }
+      const cuff = !!S.arm3dCuff;
+      this.cuff.visible = this.cuffLight.visible = cuff;
+      if (cuff) {
+        const rc = palmLen * 0.21 * S.hand3dThickness * (+S.arm3dGirth || 1) * (st2 === 1 ? 1 : st2);
+        placeSegment(this.cuff, _v2.copy(el).lerp(wr, 0.865), _v3.copy(el).lerp(wr, 0.955), rc * 1.24, rc * 1.24);
+        placeSegment(this.cuffLight, _v2.copy(el).lerp(wr, 0.9), _v3.copy(el).lerp(wr, 0.92), rc * 1.27, rc * 1.27);
+      }
+    } else { this.cuff.visible = this.cuffLight.visible = false; }
     this.group.visible = true;
   }
 }
@@ -334,9 +358,11 @@ export class Hand3D {
       sph: new THREE.SphereGeometry(1, 24, 16),
       box: new THREE.BoxGeometry(1.4, 0.84, 1.1),
       servo: new THREE.CylinderGeometry(1, 1, 1.2, 18, 1),
+      cuff: new THREE.CylinderGeometry(1, 1, 1, 28, 1, false),
     };
     this.mat = {};
     this.style = null; this.tint = null;
+    this.armMat = null; this.armStyle = 'match'; this.armK = 1; this.armBox = false;
     this.rigs = [];
     this.w = 1; this.h = 1;
     this.setStyle('mannequin', '#9fc9a6');
@@ -519,9 +545,42 @@ export class Hand3D {
     }
     if (!nail) nail = std({ color: 0xe8cfc4, roughness: 0.35, metalness: 0.0, envMapIntensity: 0.7, clearcoat: 0.6, clearcoatRoughness: 0.25 });
     shell = fresnelMat(style === 'xray' ? 0x6fa8ff : T, { power: style === 'xray' ? 2.6 : 3.2, base: 0.0, opacity: style === 'xray' ? 0.55 : 0.8, side: THREE.BackSide });
-    this.mat = { body, joint, palm, nail, shell };
-    this.baseOpacity = new Map([[body, body.opacity ?? 1], [joint, joint.opacity ?? 1], [palm, palm.opacity ?? 1], [nail, nail.opacity ?? 1], [shell, 1]]);
+    const cuff = std({ color: 0x14171a, metalness: 0.72, roughness: 0.34, envMapIntensity: 0.9 });
+    const cuffLight = new THREE.MeshBasicMaterial({ color: T });
+    this.mat = { body, joint, palm, nail, shell, cuff, cuffLight };
+    this.baseOpacity = new Map([[body, body.opacity ?? 1], [joint, joint.opacity ?? 1], [palm, palm.opacity ?? 1], [nail, nail.opacity ?? 1], [shell, 1], [cuff, 1], [cuffLight, 1]]);
+    this.armTint = null; // forces the arm materials to be rebuilt for the new tint
     this.rigs.forEach((r) => r.applyMaterials());
+  }
+
+  // Arm model: 'match' shares the hand's materials, the others get their own.
+  setArmStyle(style, tint) {
+    if (style === this.armStyle && tint === this.armTint) return;
+    this.armStyle = style; this.armTint = tint;
+    for (const m of Object.values(this.armMat || {})) { m.dispose(); this.baseOpacity.delete(m); }
+    const T = new THREE.Color(tint);
+    const std = (o) => new THREE.MeshStandardMaterial(o);
+    let body, joint;
+    this.armK = 1; this.armBox = false;
+    switch (style) {
+      case 'sleeve':
+        body = std({ color: 0x1b1f23, roughness: 0.82, metalness: 0.0, envMapIntensity: 0.5 });
+        joint = body; this.armK = 1.3; break;
+      case 'anatomy':
+        body = std({ color: 0xe6dfcd, roughness: 0.5, metalness: 0.0, envMapIntensity: 0.6 });
+        joint = std({ color: 0xcfc6b2, roughness: 0.55, metalness: 0.0, envMapIntensity: 0.6 }); this.armK = 0.62; break;
+      case 'exo':
+        body = std({ color: 0x2b3036, metalness: 0.8, roughness: 0.3, envMapIntensity: 0.9 });
+        joint = std({ color: T, emissive: T, emissiveIntensity: 0.9, metalness: 0.3, roughness: 0.4 }); this.armBox = true; break;
+      case 'conduit':
+        body = new THREE.MeshBasicMaterial({ color: T.clone().lerp(new THREE.Color(0xffffff), 0.3) });
+        joint = new THREE.MeshBasicMaterial({ color: 0xffffff }); this.armK = 0.42; break;
+      default:
+        this.armMat = null; this.rigs.forEach((r) => r.applyArmMaterials()); return;
+    }
+    this.armMat = { body, joint };
+    for (const m of [body, joint]) this.baseOpacity.set(m, 1);
+    this.rigs.forEach((r) => r.applyArmMaterials());
   }
 
   setOpacity(o) {
@@ -536,6 +595,7 @@ export class Hand3D {
     if (!S.hand3d) { if (this.visible) { this.renderer.clear(); this.visible = false; } return; }
     this.visible = true;
     this.setStyle(S.hand3dStyle, S.hand3dTint);
+    this.setArmStyle(S.arm3dStyle || 'match', S.hand3dTint);
     this.setOpacity(S.hand3dOpacity);
     if (this.orbit.on) this.applyCam();
     const t = scene.t * 0.001;
