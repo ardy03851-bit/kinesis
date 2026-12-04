@@ -4,8 +4,11 @@
 // that tracking mode is active, so switching what Kinesis tracks changes
 // the entire settings surface.
 
-export const VERSION = '5.0.0';
+export const VERSION = '5.1.0';
 export const STORAGE_KEY = 'kinesis.settings.v3';
+
+// Settings that switch on a WebGL effect (used to lazy-load the renderer).
+export const FX_KEYS = ['fxThermal', 'fxEdge', 'fxNight', 'fxLens', 'fxFocus', 'fxRelight', 'fxRipple', 'fxGlitch', 'fxParticles', 'fxRelief'];
 
 const palette = [
   { value: '#9fc9a6', label: 'Signal' },
@@ -378,12 +381,120 @@ export const SCHEMA = [
             options: [ { value: 'lite', label: 'Lite' }, { value: 'full', label: 'Full' }, { value: 'heavy', label: 'Heavy' } ] },
           { key: 'poseEvery', type: 'range', label: 'Pose every N frames', min: 1, max: 4, step: 1, showIf: 'armTracking' },
           { key: 'forearmEstimate', type: 'toggle', label: 'Forearm estimation', desc: 'When the pose model cannot see your shoulder, the forearm is inferred from the hand.' },
-          { key: 'armStyle', type: 'select', label: 'Arm style',
-            options: [ { value: 'bone', label: 'Anatomical bone' }, { value: 'rail', label: 'Twin rail' }, { value: 'line', label: 'Line' } ] },
-          { key: 'armWidth', type: 'range', label: 'Arm thickness', min: 1, max: 30, step: 1, fmt: 'px' },
-          { key: 'elbowAngle', type: 'toggle', label: 'Elbow angle readout', showIf: 'armTracking' },
-          { key: 'shoulders', type: 'toggle', label: 'Shoulder girdle', showIf: 'armTracking' },
-          { key: 'arm3d', type: 'toggle', label: '3D arm with hand model' },
+          { key: 'armEstStyle', type: 'select', label: 'Estimated forearm', showIf: 'forearmEstimate',
+            options: [ { value: 'dashed', label: 'Dashed' }, { value: 'solid', label: 'Solid' }, { value: 'hidden', label: 'Hidden' } ] },
+        ],
+      },
+      {
+        id: 'armstyle', label: 'Arm style',
+        controls: [
+          { key: 'armStyle', type: 'select', label: 'Style',
+            options: [
+              { value: 'anatomy', label: 'Anatomical' },
+              { value: 'exo', label: 'Exoskeleton' },
+              { value: 'tactical', label: 'Tactical rails' },
+              { value: 'blueprint', label: 'CAD blueprint' },
+              { value: 'conduit', label: 'Energy conduit' },
+              { value: 'truss', label: 'Lattice truss' },
+              { value: 'neural', label: 'Neural pathway' },
+              { value: 'carbon', label: 'Carbon sleeve' },
+              { value: 'bone', label: 'Classic bone' },
+              { value: 'rail', label: 'Twin rail' },
+              { value: 'line', label: 'Line' },
+            ] },
+          { key: 'armWidth', type: 'range', label: 'Arm thickness', min: 3, max: 40, step: 1, fmt: 'px' },
+          { key: 'armScaleHand', type: 'toggle', label: 'Scale with hand', desc: 'Arm thickness follows the apparent size of the hand.' },
+          { key: 'armColor', type: 'select', label: 'Colour',
+            options: [ { value: 'side', label: 'Left / right' }, { value: 'accent', label: 'Single accent' }, { value: 'state', label: 'Tracked / estimated' }, { value: 'depth', label: 'Depth heatmap' } ] },
+          { key: 'armOpacity', type: 'range', label: 'Opacity', min: 0.1, max: 1, step: 0.05, fmt: 'pct' },
+          { key: 'armGlow', type: 'toggle', label: 'Luminance glow' },
+          { key: 'armJoint', type: 'select', label: 'Joint markers',
+            options: [ { value: 'ring', label: 'Ring' }, { value: 'hex', label: 'Hex bolt' }, { value: 'cross', label: 'Crosshair' }, { value: 'disc', label: 'Disc' }, { value: 'none', label: 'None' } ] },
+        ],
+      },
+      {
+        id: 'armlayers', label: 'Layers',
+        controls: [
+          { key: 'armTissue', type: 'toggle', label: 'Soft-tissue volume', desc: 'Translucent limb silhouette behind the arm.' },
+          { key: 'armMuscle', type: 'toggle', label: 'Muscle bellies', showIf: 'armStyle=anatomy', desc: 'Biceps, triceps and the forearm muscle groups with fibre striations.' },
+          { key: 'armVessels', type: 'toggle', label: 'Vessels & nerves', showIf: 'armStyle=anatomy', desc: 'Brachial artery, ulnar nerve and superficial veins.' },
+          { key: 'armScale', type: 'toggle', label: 'Measurement scale', desc: 'Centimetre graduations along the forearm.' },
+          { key: 'armLabels', type: 'toggle', label: 'Segment callouts', desc: 'Names and lengths for each segment.' },
+          { key: 'armCuff', type: 'toggle', label: 'Wrist device', desc: 'Instrumented band on the wrist with status lights.' },
+          { key: 'armGhost', type: 'toggle', label: 'Motion afterimage', desc: 'Fading trail of recent arm poses.' },
+          { key: 'armVectors', type: 'toggle', label: 'Velocity vectors', desc: 'Motion vectors on the elbow and wrist.' },
+        ],
+      },
+      {
+        id: 'armreadouts', label: 'Readouts',
+        controls: [
+          { key: 'elbowAngle', type: 'toggle', label: 'Elbow angle', showIf: 'armTracking' },
+          { key: 'armRom', type: 'toggle', label: 'Range-of-motion gauge', showIf: 'armTracking', desc: 'Session minimum and maximum elbow flexion.' },
+          { key: 'armRoll', type: 'toggle', label: 'Wrist roll gauge', desc: 'Rotation of the hand about the forearm axis.' },
+          { key: 'shoulders', type: 'toggle', label: 'Shoulder girdle', showIf: 'armTracking', desc: 'Clavicles, sternum and scapular hints.' },
+        ],
+      },
+      {
+        id: 'arm3dsec', label: '3D arm',
+        controls: [
+          { key: 'arm3d', type: 'toggle', label: '3D arm with hand model', desc: 'Rendered with the 3D hand rig (3D Hand tab).' },
+          { key: 'arm3dStyle', type: 'select', label: 'Arm model', showIf: 'arm3d',
+            options: [
+              { value: 'match', label: 'Match the hand' },
+              { value: 'sleeve', label: 'Sleeve' },
+              { value: 'anatomy', label: 'Anatomical' },
+              { value: 'exo', label: 'Exoskeleton' },
+              { value: 'conduit', label: 'Energy conduit' },
+            ] },
+          { key: 'arm3dGirth', type: 'range', label: 'Arm girth', min: 0.6, max: 1.6, step: 0.05, fmt: 'x', showIf: 'arm3d' },
+          { key: 'arm3dCuff', type: 'toggle', label: 'Wrist device', showIf: 'arm3d' },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'webgl', label: 'WebGL', icon: 'webgl',
+    sections: [
+      {
+        id: 'fx-intro', label: 'GPU effects',
+        controls: [
+          { type: 'note', text: 'Shader-driven effects rendered on the GPU. They work in every tracking mode, several can be combined, and they are included in stills and recordings.' },
+        ],
+      },
+      {
+        id: 'fx-feed', label: 'Feed shaders',
+        controls: [
+          { key: 'fxThermal', type: 'toggle', label: 'Thermal imaging', desc: 'False-colour heat palette driven by scene luminance.' },
+          { key: 'fxEdge', type: 'toggle', label: 'Contour vision', desc: 'Sobel edge detection with accent-coloured contours.' },
+          { key: 'fxNight', type: 'toggle', label: 'Low-light amplification', desc: 'Gain, phosphor tint and sensor grain for dark rooms.' },
+          { key: 'fxLens', type: 'toggle', label: 'Lens simulation', desc: 'Barrel distortion, chromatic fringing and vignetting.' },
+          { key: 'fxFocus', type: 'toggle', label: 'Subject focus', desc: 'Bokeh blur everywhere except on the tracked subject.' },
+          { key: 'fxRelight', type: 'toggle', label: 'Contact light', desc: 'The primary contact becomes a light source that rakes across the scene.' },
+          { key: 'fxRipple', type: 'toggle', label: 'Touch ripples', desc: 'Refractive ripples from pinches and sudden motion.' },
+          { key: 'fxGlitch', type: 'toggle', label: 'Signal glitch', desc: 'Band displacement and RGB tearing that intensify with motion.' },
+        ],
+      },
+      {
+        id: 'fx-particles', label: 'GPU particles',
+        controls: [
+          { key: 'fxParticles', type: 'toggle', label: 'Particle field', desc: 'Thousands of GPU-rendered motes that react to every tracked contact.' },
+          { key: 'fxParticleMode', type: 'select', label: 'Behaviour', showIf: 'fxParticles',
+            options: [ { value: 'flow', label: 'Drift with contacts' }, { value: 'attract', label: 'Gather' }, { value: 'repel', label: 'Repel' }, { value: 'orbit', label: 'Orbit' } ] },
+          { key: 'fxParticleCount', type: 'range', label: 'Density', min: 400, max: 4000, step: 200, showIf: 'fxParticles' },
+        ],
+      },
+      {
+        id: 'fx-spatial', label: 'Spatial',
+        controls: [
+          { key: 'fxRelief', type: 'toggle', label: 'Relief scan', desc: 'Re-renders the feed as a 3D height-field point cloud that tilts with the primary contact. Replaces the feed shaders while active.' },
+          { key: 'fxReliefDepth', type: 'range', label: 'Relief depth', min: 0, max: 1.2, step: 0.05, fmt: 'x', showIf: 'fxRelief' },
+        ],
+      },
+      {
+        id: 'fx-output', label: 'Output',
+        controls: [
+          { key: 'fxStrength', type: 'range', label: 'Effect strength', min: 0.2, max: 1.6, step: 0.05, fmt: 'x' },
+          { key: 'fxScale', type: 'range', label: 'WebGL resolution', min: 0.5, max: 1.5, step: 0.25, fmt: 'x', desc: 'Lower values trade sharpness for frame rate.' },
         ],
       },
     ],
@@ -548,7 +659,16 @@ export const DEFAULTS = {
   hand3d: false, hand3dStyle: 'mannequin', hand3dOpacity: 0.92, hand3dThickness: 1, hand3dDepth: 1,
   hand3dGlow: false, hand3dTint: '#9fc9a6', hand3dOrbit: false, lightOrbit: true, lightIntensity: 1.2, hand3dShadow: true,
 
-  armTracking: true, poseModel: 'lite', poseEvery: 1, armStyle: 'bone', armWidth: 8, elbowAngle: true, shoulders: false, arm3d: true, forearmEstimate: true,
+  armTracking: true, poseModel: 'lite', poseEvery: 1, forearmEstimate: true, armEstStyle: 'dashed',
+  armStyle: 'anatomy', armWidth: 10, armScaleHand: true, armColor: 'side', armOpacity: 1, armGlow: false, armJoint: 'ring',
+  armTissue: true, armMuscle: true, armVessels: true, armScale: false, armLabels: false, armCuff: false, armGhost: false, armVectors: false,
+  elbowAngle: true, armRom: false, armRoll: false, shoulders: false,
+  arm3d: true, arm3dStyle: 'match', arm3dGirth: 1, arm3dCuff: false,
+
+  fxThermal: false, fxEdge: false, fxNight: false, fxLens: false, fxFocus: false, fxRelight: false, fxRipple: false, fxGlitch: false,
+  fxParticles: false, fxParticleMode: 'flow', fxParticleCount: 1800,
+  fxRelief: false, fxReliefDepth: 0.6,
+  fxStrength: 1, fxScale: 1,
 
   mirror: true, videoFit: 'cover', videoDim: 0.85, videoBlur: 0,
   grid: false, gridStyle: 'lines', scanlines: false, vignette: true, frameHud: true, scanSweep: false,
